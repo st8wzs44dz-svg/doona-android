@@ -10,9 +10,9 @@
     <string name="rv_settings_ipv6_off_sub">經 VPN 的 App 只用 IPv4</string>
     <string name="rv_settings_notify_drop">中斷連線時通知</string>
     <string name="rv_settings_live_notify">即時通知</string>
-    <string name="rv_settings_live_notify_sub">狀態列膠囊與流體雲</string>
+    <string name="rv_settings_live_notify_sub">在螢幕頂端顯示即時狀態與網速</string>
     <string name="rv_live_notify_denied">即時更新已關閉</string>
-    <string name="rv_settings_live_chip">膠囊顯示</string>
+    <string name="rv_settings_live_chip">頂端顯示</string>
     <string name="rv_settings_live_chip_speed">即時網速</string>
     <string name="rv_settings_live_chip_node">節點名稱</string>
     <string name="rv_settings_live_chip_mode">代理模式</string>
