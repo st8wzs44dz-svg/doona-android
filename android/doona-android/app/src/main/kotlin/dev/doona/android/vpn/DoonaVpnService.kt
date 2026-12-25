@@ -27,6 +27,7 @@ import dev.doona.android.app.DoonaApplication
 import dev.doona.android.data.network.BootstrapDns
 import dev.doona.android.data.network.activeBootstrapDns
 import dev.doona.android.data.settings.AppSettings
+import dev.doona.android.data.settings.LiveNotificationConfig
 import dev.doona.android.engine.Status
 import dev.doona.android.engine.Traffic
 import dev.doona.android.honk.RestoreOffer
@@ -66,6 +67,9 @@ internal class DoonaVpnService :
 
     @Volatile
     private var foreground = false
+
+    @Volatile
+    private var liveConfig = LiveNotificationConfig()
 
     // The opening start owns subsequent IDs until disconnect or until its terminal notice has been posted.
     @Volatile
@@ -116,6 +120,7 @@ internal class DoonaVpnService :
         super.onCreate()
         notifications = VpnNotifications(this)
         notifications.createChannel()
+        val liveSettings = AppSettings.get(this).liveNotification
         session = ServiceSession(engine.controller)
         connectivity = getSystemService(ConnectivityManager::class.java)
         val packageFilter = IntentFilter().apply {
@@ -126,14 +131,24 @@ internal class DoonaVpnService :
         registerReceiver(packages, packageFilter)
         // Android can change lockdown without sending another SERVICE_INTERFACE start. Observe, never read, the setting.
         contentResolver.registerContentObserver(Settings.Secure.getUriFor("always_on_vpn_lockdown"), false, lockdownObserver)
+        scope.launch { liveSettings.collect { liveConfig = it } }
         scope.launch { session.follow(held = ::held, end = ::end) }
-        scope.launch { notifications.keepCurrent(engine.controller.session, ratesWhileSeen()) }
+        scope.launch {
+            notifications.keepCurrent(
+                session = engine.controller.session,
+                traffic = ratesWhileSeen(liveSettings),
+                liveConfig = liveSettings,
+                onChannelChanged = { notification ->
+                    if (foreground) postForeground(notification)
+                },
+            )
+        }
     }
 
     /** Rates for the notification, collected only while someone can read it, so a hidden one requests no samples. */
     @OptIn(ExperimentalCoroutinesApi::class)
-    private fun ratesWhileSeen(): Flow<Traffic?> =
-        notifications.seen().flatMapLatest { seen -> if (seen) engine.traffic else flowOf(null) }
+    private fun ratesWhileSeen(liveSettings: Flow<LiveNotificationConfig>): Flow<Traffic?> =
+        notifications.seen(liveSettings).flatMapLatest { seen -> if (seen) engine.traffic else flowOf(null) }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         pendingId = startId
@@ -164,7 +179,9 @@ internal class DoonaVpnService :
 
     // The notification permission came after the foreground start, so the notification was dropped: post it again.
     private fun handleRefresh() {
-        if (foreground && !notifications.posted()) goForeground(engine.controller.currentRequest)
+        if (foreground && (!notifications.posted() || notifications.needsChannelRefresh(liveConfig))) {
+            goForeground(engine.controller.currentRequest)
+        }
     }
 
     private fun handleRestore(intent: Intent) {
@@ -229,8 +246,15 @@ internal class DoonaVpnService :
     /** Must run before onStartCommand returns, even for a repeated start: it came from startForegroundService. */
     private fun goForeground(request: Long): VpnStartBlock? {
         if (!session.open) synchronized(policyLock) { sessionPolicy = vpnPolicy() }
-        notifications.resume()
-        val notification = notifications.ongoing(engine.status.value.takeIf { it.active } ?: Status.Starting, request)
+        val config = liveConfig
+        val notification = notifications.ongoing(engine.status.value.takeIf { it.active } ?: Status.Starting, request, config)
+        notifications.resume(notification.channelId)
+        val block = postForeground(notification)
+        if (block == null && foreground) notifications.logPromotionState(request, config, notification)
+        return block
+    }
+
+    private fun postForeground(notification: android.app.Notification): VpnStartBlock? {
         foreground = try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                 startForeground(VpnNotifications.ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SYSTEM_EXEMPTED)

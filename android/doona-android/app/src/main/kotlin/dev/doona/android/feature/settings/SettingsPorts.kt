@@ -2,6 +2,8 @@ package dev.doona.android.feature.settings
 
 import dev.doona.android.feature.model.RvAppearance
 import dev.doona.android.feature.model.RvDisguise
+import dev.doona.android.feature.model.RvLiveChipMode
+import dev.doona.android.feature.model.RvLiveNotificationStyle
 import kotlinx.coroutines.flow.Flow
 
 /**
@@ -48,6 +50,21 @@ internal interface SettingsStore {
 
     fun setNotifyOnDrop(enabled: Boolean, saved: (Boolean) -> Unit = {})
 
+    /** Android 16+ Live Notification (promoted ongoing / Fluid Cloud) switch. */
+    val liveNotificationEnabled: Flow<Boolean>
+
+    fun setLiveNotificationEnabled(enabled: Boolean, saved: (Boolean) -> Unit = {})
+
+    /** What the Android 16+ Live Notification status-bar chip displays while connected. */
+    val liveChipMode: Flow<RvLiveChipMode>
+
+    fun setLiveChipMode(mode: RvLiveChipMode, saved: (Boolean) -> Unit = {})
+
+    /** Which notification template Android 16+ Live Notification posts. */
+    val liveNotificationStyle: Flow<RvLiveNotificationStyle>
+
+    fun setLiveNotificationStyle(style: RvLiveNotificationStyle, saved: (Boolean) -> Unit = {})
+
     fun setSubscriptionReminders(enabled: Boolean, saved: (Boolean) -> Unit = {})
 
     /** 切換後中斷舊連線. */
@@ -86,6 +103,18 @@ internal interface SettingsSystem {
 
     /** The app's notification page in the system settings, where notifications turned off can be allowed again. */
     fun openNotificationSettings() {}
+
+    /** Whether this Android version supports native Live Updates (API 36+). */
+    fun liveNotificationSupported(): Boolean = false
+
+    /** Whether the OS lets doona post promoted ongoing (Live Update / Fluid Cloud) notifications. */
+    fun liveNotificationsAllowed(): Boolean = true
+
+    /** Opens the system's Live Updates / promoted notification settings page, falling back to app notifications. */
+    fun openLiveNotificationSettings() = openNotificationSettings()
+
+    /** Asks a running VPN service to repost its notification after permissions change. */
+    fun refreshVpnNotification() {}
 
     fun openReleases()
 

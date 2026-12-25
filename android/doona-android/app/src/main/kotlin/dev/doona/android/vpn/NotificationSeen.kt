@@ -7,10 +7,12 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.os.PowerManager
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
 
 /**
  * Whether someone can read the ongoing notification: the screen is on, and notifications are on for the app and for
@@ -43,3 +45,8 @@ internal fun notificationSeen(context: Context, channel: String): Flow<Boolean> 
     read()
     awaitClose { context.unregisterReceiver(receiver) }
 }.distinctUntilChanged()
+
+/** [notificationSeen] following whichever channel is currently active. */
+@OptIn(ExperimentalCoroutinesApi::class)
+internal fun notificationSeen(context: Context, channel: Flow<String>): Flow<Boolean> =
+    channel.distinctUntilChanged().flatMapLatest { notificationSeen(context, it) }.distinctUntilChanged()

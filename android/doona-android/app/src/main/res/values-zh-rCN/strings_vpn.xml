@@ -1,7 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="vpn_channel_name">VPN 连接</string>
+    <string name="vpn_live_channel_name">VPN 实时状态</string>
     <string name="vpn_drop_channel_name">VPN 断开连接通知</string>
+    <string name="vpn_live_chip_starting">连接中</string>
+    <string name="vpn_live_chip_connected">已连</string>
+    <string name="vpn_live_chip_stopping">断开中</string>
+    <string name="vpn_live_chip_paused">已暂停</string>
+    <string name="vpn_live_chip_failed">失败</string>
     <string name="vpn_status_starting">连接中…</string>
     <string name="vpn_status_running">已连接</string>
     <string name="vpn_outbound">%1$s／%2$s</string>

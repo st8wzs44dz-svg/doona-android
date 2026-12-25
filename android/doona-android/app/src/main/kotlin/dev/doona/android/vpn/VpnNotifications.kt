@@ -6,12 +6,16 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.os.Process
 import dev.doona.android.R
 import dev.doona.android.app.DoonaApplication
 import dev.doona.android.app.MainActivity
 import dev.doona.android.data.settings.DropNoticeSettings
 import dev.doona.android.data.settings.LanguageSettings
+import dev.doona.android.data.settings.LiveChipMode
+import dev.doona.android.data.settings.LiveNotificationConfig
+import dev.doona.android.data.settings.LiveNotificationStyle
 import dev.doona.android.designsystem.rv.RvFormat
 import dev.doona.android.engine.FailureReason
 import dev.doona.android.engine.Status
@@ -43,6 +47,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.launch
@@ -79,25 +84,72 @@ internal interface EngineNotices {
 }
 
 /** The VPN notification: status, outbound and live rates while a session lasts, and the reason when one fails. */
-internal class VpnNotifications(private val base: Context) : EngineNotices {
+internal class VpnNotifications(
+    private val base: Context,
+    private val canPostPromoted: (() -> Boolean)? = null,
+) : EngineNotices {
     private var context = LanguageSettings.localized(base)
     private val manager = context.getSystemService(NotificationManager::class.java)
 
     /** What the ongoing notification says; an update that would not change it is skipped. */
-    data class Text(val title: String, val body: String?, val disconnect: String)
+    data class Text(
+        val title: String,
+        val body: String?,
+        val disconnect: String,
+        val shortChip: String? = null,
+        val chronometer: Boolean = false,
+        val progress: Int = LIVE_PROGRESS_IDLE,
+    )
+
+    private data class DiagKey(val request: Long, val useLive: Boolean, val style: LiveNotificationStyle, val channel: String)
+
+    @Volatile
+    private var startedRequest: Long = 0L
+
+    @Volatile
+    private var startedAtMs: Long = 0L
+
+    @Volatile
+    private var lastDiagKey: DiagKey? = null
+
+    @Volatile
+    private var lastPostedChannel: String? = null
 
     fun createChannel() {
         val name = context.getString(R.string.vpn_channel_name)
         manager.createNotificationChannel(NotificationChannel(CHANNEL, name, NotificationManager.IMPORTANCE_LOW))
+        createLiveNotificationChannel(context, manager)
         val dropName = context.getString(R.string.vpn_drop_channel_name)
         manager.createNotificationChannel(NotificationChannel(DROP_CHANNEL, dropName, NotificationManager.IMPORTANCE_DEFAULT))
     }
+
+    /** Whether this Android version supports native Live Updates (API 36 / Android 16+). */
+    fun isLiveSupported(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA
+
+    /** Whether the OS currently allows this app to post promoted ongoing notifications. */
+    fun canPostLive(): Boolean = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) {
+        canPostPromoted?.invoke() ?: manager.canPostPromotedNotifications()
+    } else {
+        false
+    }
+
+    fun needsChannelRefresh(config: LiveNotificationConfig): Boolean =
+        lastPostedChannel != null && lastPostedChannel != activeChannel(config)
+
+    fun useLive(config: LiveNotificationConfig): Boolean = config.enabled && canPostLive()
+
+    fun activeChannel(config: LiveNotificationConfig): String = if (useLive(config)) CHANNEL_LIVE else CHANNEL
 
     /**
      * Null once the session has ended. While running, the title names [outbound]'s mode and node, if honk gave a mode,
      * and the rates show if [traffic] is given.
      */
-    fun text(status: Status, traffic: Traffic?, outbound: MainOutbound? = null): Text? {
+    fun text(
+        status: Status,
+        traffic: Traffic?,
+        outbound: MainOutbound? = null,
+        chipMode: LiveChipMode = LiveChipMode.Speed,
+    ): Text? {
         if (status.ended) return null
         val title = when (status) {
             Status.Starting -> context.getString(R.string.vpn_status_starting)
@@ -115,25 +167,85 @@ internal class VpnNotifications(private val base: Context) : EngineNotices {
             is Status.Failed -> context.getString(if (status.routesCovered) R.string.vpn_failure_traffic_held else R.string.vpn_failure_start_failed)
             else -> rates
         }
-        return Text(title, body, context.getString(R.string.vpn_action_disconnect))
+        val chip = shortChip(status, traffic, outbound, chipMode)
+        val progress = when (status) {
+            is Status.Running -> LIVE_PROGRESS_CONNECTED
+            Status.Starting -> LIVE_PROGRESS_CONNECTING
+            else -> LIVE_PROGRESS_IDLE
+        }
+        return Text(
+            title = title,
+            body = body,
+            disconnect = context.getString(R.string.vpn_action_disconnect),
+            shortChip = chip,
+            chronometer = status is Status.Running,
+            progress = progress,
+        )
     }
+
+    internal fun shortChip(
+        status: Status,
+        traffic: Traffic?,
+        outbound: MainOutbound?,
+        chipMode: LiveChipMode,
+    ): String = formatShortChip(context, status, traffic, outbound, chipMode)
 
     private fun outboundTitle(outbound: MainOutbound): String? {
         val mode = context.getString(outbound.mode?.label ?: return null)
         return outbound.node?.let { context.getString(R.string.vpn_outbound, mode, it) } ?: mode
     }
 
-    /** The ongoing notification for an active [status], before any rates are known. */
-    fun ongoing(status: Status, request: Long): Notification = ongoing(checkNotNull(text(status, traffic = null)), request)
+    private fun sessionStartedAt(request: Long, status: Status? = null): Long {
+        if (status is Status.Running && status.sinceEpochMs > 0L) {
+            startedRequest = request
+            startedAtMs = status.sinceEpochMs
+            return startedAtMs
+        }
+        if (startedRequest != request || startedAtMs <= 0L) {
+            startedRequest = request
+            startedAtMs = System.currentTimeMillis()
+        }
+        return startedAtMs
+    }
 
-    fun ongoing(text: Text, request: Long): Notification {
+    /** The ongoing notification for an active [status], before any rates are known. */
+    fun ongoing(
+        status: Status,
+        request: Long,
+        config: LiveNotificationConfig = LiveNotificationConfig(),
+    ): Notification = ongoing(
+        checkNotNull(text(status, traffic = null, outbound = null, chipMode = config.chipMode)),
+        request,
+        config,
+        whenMs = sessionStartedAt(request, status),
+    )
+
+    fun ongoing(
+        text: Text,
+        request: Long,
+        config: LiveNotificationConfig = LiveNotificationConfig(),
+        whenMs: Long = sessionStartedAt(request),
+    ): Notification {
+        val promoted = useLive(config)
+        val channel = if (promoted) CHANNEL_LIVE else CHANNEL
         val stop = PendingIntent.getService(context, 0, DoonaVpnService.stopIntent(context, request), PendingIntent.FLAG_IMMUTABLE)
-        return builder()
+        val noteBuilder = builder(channel)
             .setContentTitle(text.title)
             .setContentText(text.body)
             .setOngoing(true)
             .addAction(Notification.Action.Builder(null, text.disconnect, stop).setAuthenticationRequired(true).build())
-            .build()
+        if (promoted) applyLivePromotion(noteBuilder, text, config, whenMs)
+        return noteBuilder.build()
+    }
+
+    /** Logs promotion diagnostics unconditionally once per `(request, useLive, style, channel)`. */
+    internal fun logPromotionState(request: Long, config: LiveNotificationConfig, notification: Notification) {
+        val promoted = useLive(config)
+        val channel = notification.channelId ?: activeChannel(config)
+        val key = DiagKey(request, promoted, config.style, channel)
+        if (lastDiagKey == key) return
+        lastDiagKey = key
+        logLivePromotionDiagnostics(manager, config, canPostLive(), isLiveSupported(), notification)
     }
 
     /** Configuration repair is available whether the failed start ended the session or left traffic held. */
@@ -265,22 +377,32 @@ internal class VpnNotifications(private val base: Context) : EngineNotices {
 
     fun cancel() {
         live = false
+        lastPostedChannel = null
+        lastDiagKey = null
         manager.cancel(ID)
     }
 
     /** A foreground start is posting the ongoing notification again, so updates may follow. */
-    fun resume() {
+    fun resume(channel: String? = null) {
         live = true
+        if (channel != null) lastPostedChannel = channel
     }
 
     /** Whether the ongoing notification is showing; it is not when Android dropped the foreground one for want of the permission. */
     fun posted(): Boolean = manager.activeNotifications.any { it.id == ID }
 
     /** Whether the ongoing notification can be read now; see [isNotificationSeen]. */
-    fun seen(): Flow<Boolean> = notificationSeen(context, CHANNEL)
+    fun seen(liveConfig: Flow<LiveNotificationConfig> = flowOf(LiveNotificationConfig())): Flow<Boolean> =
+        notificationSeen(context, liveConfig.map(::activeChannel))
 
     /** Updates status immediately; only rate updates are limited to one every 2 s. */
-    suspend fun keepCurrent(session: StateFlow<Session>, traffic: Flow<Traffic?>, outbound: Flow<MainOutbound?> = outboundWhileSeen(session)) {
+    suspend fun keepCurrent(
+        session: StateFlow<Session>,
+        traffic: Flow<Traffic?>,
+        outbound: Flow<MainOutbound?>? = null,
+        liveConfig: Flow<LiveNotificationConfig> = flowOf(LiveNotificationConfig()),
+        onChannelChanged: ((Notification) -> Unit)? = null,
+    ) {
         val language = LanguageSettings.contexts(base).onEach { localized ->
             val changed = context.resources.configuration.locales != localized.resources.configuration.locales
             context = localized
@@ -292,25 +414,45 @@ internal class VpnNotifications(private val base: Context) : EngineNotices {
                 delay(MIN_UPDATE_MS)
             }
         }
-        combine(session, rates, outbound, language) { current, latest, node, _ ->
+        val activeOutbound = outbound ?: outboundWhileSeen(session, liveConfig)
+        combine(session, rates, activeOutbound, language, liveConfig) { current, latest, node, _, config ->
             val status = if (current.recovering) Status.Starting else current.status
-            Triple(current.request, status.vpnTrafficPaused, text(status, latest, node))
-        }.distinctUntilChanged().collect { (request, paused, text) ->
+            UpdatePayload(current.request, status, status.vpnTrafficPaused, text(status, latest, node, config.chipMode), config)
+        }.distinctUntilChanged().collect { (request, status, paused, text, config) ->
             // A queued update must still belong to this session and describe its route coverage.
             val current = session.value
             if (text != null && current.request == request && (current.recovering || !current.status.ended) && (!paused || current.status.vpnTrafficPaused) && live) {
-                manager.notify(ID, ongoing(text, request))
+                val notification = ongoing(text, request, config, sessionStartedAt(request, status))
+                val channel = notification.channelId
+                if (lastPostedChannel != null && lastPostedChannel != channel && onChannelChanged != null) {
+                    onChannelChanged(notification)
+                } else {
+                    manager.notify(ID, notification)
+                }
+                lastPostedChannel = channel
+                logPromotionState(request, config, notification)
             }
         }
     }
+
+    private data class UpdatePayload(
+        val request: Long,
+        val status: Status,
+        val paused: Boolean,
+        val text: Text?,
+        val config: LiveNotificationConfig,
+    )
 
     /**
      * The running session's mode and main node, read every [OUTBOUND_MS] while the notification can be read: honk tells
      * no selection change. A hidden notification or a failed read keeps the last one.
      */
     @OptIn(ExperimentalCoroutinesApi::class)
-    private fun outboundWhileSeen(session: StateFlow<Session>): Flow<MainOutbound?> =
-        combine(session, seen()) { current, seen -> (current.status is Status.Running) to seen }
+    private fun outboundWhileSeen(
+        session: StateFlow<Session>,
+        liveConfig: Flow<LiveNotificationConfig>,
+    ): Flow<MainOutbound?> =
+        combine(session, seen(liveConfig)) { current, seen -> (current.status is Status.Running) to seen }
             .distinctUntilChanged()
             .flatMapLatest { (running, seen) ->
                 when {
@@ -353,12 +495,18 @@ internal class VpnNotifications(private val base: Context) : EngineNotices {
 
     companion object {
         const val ID = 1
-        private const val CHANNEL = "vpn"
+        internal const val CHANNEL = "vpn"
+        internal const val CHANNEL_LIVE = LIVE_CHANNEL_ID
+        internal const val EXTRA_REQUEST_PROMOTED_ONGOING = dev.doona.android.vpn.EXTRA_REQUEST_PROMOTED_ONGOING
         private const val DROP_CHANNEL = "vpn-drop"
         private const val DROP_ID = 2
         private const val MIN_UPDATE_MS = 2_000L
         private const val OUTBOUND_MS = 5_000L
         private const val RESTORE_REQUEST = 1
+
+        internal fun compactSpeed(traffic: Traffic): String = compactSpeedChip(traffic)
+
+        internal fun compactNode(outbound: MainOutbound?): String? = compactNodeChip(outbound)
 
         /** One mark write at a time, in the order asked, in a scope no service's end cancels. */
         private val markIo = Dispatchers.IO.limitedParallelism(1)

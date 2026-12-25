@@ -15,6 +15,8 @@ import dev.doona.android.feature.model.RvGeoData
 import dev.doona.android.feature.model.RvGeoInterval
 import dev.doona.android.feature.model.RvGeoUpdate
 import dev.doona.android.feature.model.RvLanguage
+import dev.doona.android.feature.model.RvLiveChipMode
+import dev.doona.android.feature.model.RvLiveNotificationStyle
 import dev.doona.android.feature.model.RvSettingsState
 import dev.doona.android.feature.passing
 import dev.doona.android.feature.policies.readDns
@@ -81,6 +83,8 @@ internal class SettingsViewModel(
 
     private val prefs = combine(store.notifyOnDrop, store.appearance, store.tileAdded, store.subscriptionReminders, store.closeOnSwitch, ::Prefs)
 
+    private val livePrefs = combine(store.liveNotificationEnabled, store.liveChipMode, store.liveNotificationStyle, ::LivePrefs)
+
     val uiState: StateFlow<SettingsUiState> =
         combine(prefs, engine.settings, engine.perAppLoaded, local, engine.status) { prefs, settings, loaded, local, status ->
             SettingsUiState(
@@ -107,9 +111,21 @@ internal class SettingsViewModel(
         }.combine(levels.level) { state, level -> state.copy(logLevel = level) }
             .combine(store.subscriptionInterval) { state, interval -> state.copy(settings = state.settings?.copy(subscriptionInterval = interval)) }
             .combine(store.ipv6Off) { state, off -> state.copy(settings = state.settings?.copy(ipv6Off = off)) }
+            .combine(livePrefs) { state, live ->
+                state.copy(
+                    settings = state.settings?.copy(
+                        liveNotificationEnabled = live.enabled,
+                        liveChipMode = live.chipMode,
+                        liveNotificationStyle = live.style,
+                    ),
+                )
+            }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), initialState())
 
     val failedNotification = MutableStateFlow<Boolean?>(null)
+    val failedLiveNotification = MutableStateFlow<Boolean?>(null)
+    val failedLiveChipMode = MutableStateFlow<RvLiveChipMode?>(null)
+    val failedLiveStyle = MutableStateFlow<RvLiveNotificationStyle?>(null)
     val failedReminders = MutableStateFlow<Boolean?>(null)
     val failedCloseOnSwitch = MutableStateFlow<Boolean?>(null)
     val failedIpv6Off = MutableStateFlow<Boolean?>(null)
@@ -120,6 +136,12 @@ internal class SettingsViewModel(
     }
 
     fun setNotification(value: Boolean) = store.setNotifyOnDrop(value) { saved -> failedNotification.value = value.takeUnless { saved } }
+
+    fun setLiveNotification(value: Boolean) = store.setLiveNotificationEnabled(value) { saved -> failedLiveNotification.value = value.takeUnless { saved } }
+
+    fun setLiveChipMode(mode: RvLiveChipMode) = store.setLiveChipMode(mode) { saved -> failedLiveChipMode.value = mode.takeUnless { saved } }
+
+    fun setLiveNotificationStyle(style: RvLiveNotificationStyle) = store.setLiveNotificationStyle(style) { saved -> failedLiveStyle.value = style.takeUnless { saved } }
 
     fun setReminders(value: Boolean) = store.setSubscriptionReminders(value) { saved -> failedReminders.value = value.takeUnless { saved } }
 
@@ -134,6 +156,9 @@ internal class SettingsViewModel(
      */
     fun onChange(drawn: RvSettingsState, changed: RvSettingsState) {
         if (changed.notifyOnDrop != drawn.notifyOnDrop) setNotification(changed.notifyOnDrop)
+        if (changed.liveNotificationEnabled != drawn.liveNotificationEnabled) setLiveNotification(changed.liveNotificationEnabled)
+        if (changed.liveChipMode != drawn.liveChipMode) setLiveChipMode(changed.liveChipMode)
+        if (changed.liveNotificationStyle != drawn.liveNotificationStyle) setLiveNotificationStyle(changed.liveNotificationStyle)
         if (changed.subscriptionReminders != drawn.subscriptionReminders) setReminders(changed.subscriptionReminders)
         if (changed.closeOnSwitch != drawn.closeOnSwitch) setCloseOnSwitch(changed.closeOnSwitch)
         if (changed.ipv6Off != drawn.ipv6Off) setIpv6Off(changed.ipv6Off)
@@ -260,6 +285,12 @@ internal class SettingsViewModel(
         val tileAdded: Boolean,
         val subscriptionReminders: Boolean,
         val closeOnSwitch: Boolean,
+    )
+
+    private data class LivePrefs(
+        val enabled: Boolean,
+        val chipMode: RvLiveChipMode,
+        val style: RvLiveNotificationStyle,
     )
 
     /**

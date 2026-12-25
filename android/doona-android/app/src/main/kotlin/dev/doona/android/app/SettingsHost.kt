@@ -16,6 +16,8 @@ import androidx.navigation3.runtime.EntryProviderScope
 import androidx.navigation3.runtime.NavKey
 import dev.doona.android.data.settings.AppSettings
 import dev.doona.android.data.settings.LanguageSettings
+import dev.doona.android.data.settings.LiveChipMode
+import dev.doona.android.data.settings.LiveNotificationStyle
 import dev.doona.android.data.settings.LogLevelController
 import dev.doona.android.data.settings.ThemeAccent
 import dev.doona.android.data.settings.ThemeAppearance
@@ -39,6 +41,8 @@ import dev.doona.android.feature.diagnostics.RecordingRoute
 import dev.doona.android.feature.diagnostics.RvDiagPageKind
 import dev.doona.android.feature.model.RvAppearance
 import dev.doona.android.feature.model.RvDisguise
+import dev.doona.android.feature.model.RvLiveChipMode
+import dev.doona.android.feature.model.RvLiveNotificationStyle
 import dev.doona.android.feature.model.RvThemeMode
 import dev.doona.android.feature.report.AppReportFacts
 import dev.doona.android.feature.report.ReportRoute
@@ -69,6 +73,7 @@ import dev.doona.android.feature.settings.ThemeRoute
 import dev.doona.android.feature.settings.TileAnswer
 import dev.doona.android.feature.settings.rvLicenseEntries
 import dev.doona.android.honk.NativeSettings
+import dev.doona.android.vpn.DoonaVpnService
 import dev.doona.android.vpn.QuickTile
 import dev.doona.android.vpn.QuickTileResult
 import kotlinx.coroutines.CoroutineScope
@@ -113,6 +118,21 @@ internal class AppSettingsStore(
     override fun setDisguise(disguise: RvDisguise) = LauncherIcon.set(context, disguise)
 
     override fun setNotifyOnDrop(enabled: Boolean, saved: (Boolean) -> Unit) = write(saved) { settings.setNotifyOnDrop(enabled) }
+
+    override val liveNotificationEnabled: Flow<Boolean> = settings.liveNotification.map { it.enabled }
+
+    override fun setLiveNotificationEnabled(enabled: Boolean, saved: (Boolean) -> Unit) =
+        write(saved) { settings.setLiveNotificationEnabled(enabled) }
+
+    override val liveChipMode: Flow<RvLiveChipMode> = settings.liveNotification.map { rvLiveChipMode(it.chipMode) }
+
+    override fun setLiveChipMode(mode: RvLiveChipMode, saved: (Boolean) -> Unit) =
+        write(saved) { settings.setLiveChipMode(liveChipMode(mode)) }
+
+    override val liveNotificationStyle: Flow<RvLiveNotificationStyle> = settings.liveNotification.map { rvLiveNotificationStyle(it.style) }
+
+    override fun setLiveNotificationStyle(style: RvLiveNotificationStyle, saved: (Boolean) -> Unit) =
+        write(saved) { settings.setLiveNotificationStyle(liveNotificationStyle(style)) }
 
     override fun setSubscriptionReminders(enabled: Boolean, saved: (Boolean) -> Unit) = write(saved) { settings.setSubscriptionReminders(enabled) }
 
@@ -163,6 +183,28 @@ internal fun themeAppearance(appearance: RvAppearance) = ThemeAppearance(
     ThemeAccent.entries[appearance.accent],
 )
 
+internal fun rvLiveChipMode(mode: LiveChipMode): RvLiveChipMode = when (mode) {
+    LiveChipMode.Speed -> RvLiveChipMode.Speed
+    LiveChipMode.Node -> RvLiveChipMode.Node
+    LiveChipMode.Mode -> RvLiveChipMode.Mode
+}
+
+internal fun liveChipMode(mode: RvLiveChipMode): LiveChipMode = when (mode) {
+    RvLiveChipMode.Speed -> LiveChipMode.Speed
+    RvLiveChipMode.Node -> LiveChipMode.Node
+    RvLiveChipMode.Mode -> LiveChipMode.Mode
+}
+
+internal fun rvLiveNotificationStyle(style: LiveNotificationStyle): RvLiveNotificationStyle = when (style) {
+    LiveNotificationStyle.Standard -> RvLiveNotificationStyle.Standard
+    LiveNotificationStyle.Progress -> RvLiveNotificationStyle.Progress
+}
+
+internal fun liveNotificationStyle(style: RvLiveNotificationStyle): LiveNotificationStyle = when (style) {
+    RvLiveNotificationStyle.Standard -> LiveNotificationStyle.Standard
+    RvLiveNotificationStyle.Progress -> LiveNotificationStyle.Progress
+}
+
 /** What 設定 hands to Android from [activity]: its VPN settings, the releases, repository and privacy pages, and the quick settings [tile]'s request. */
 internal class ActivitySettingsSystem(private val activity: Activity, private val tile: QuickTile) : SettingsSystem {
     override fun openVpnSettings() {
@@ -181,6 +223,33 @@ internal class ActivitySettingsSystem(private val activity: Activity, private va
         } catch (_: ActivityNotFoundException) {
             return
         }
+    }
+
+    override fun liveNotificationSupported(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA
+
+    override fun liveNotificationsAllowed(): Boolean = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) {
+        activity.getSystemService(NotificationManager::class.java).canPostPromotedNotifications()
+    } else {
+        false
+    }
+
+    override fun openLiveNotificationSettings() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) {
+            try {
+                activity.startActivity(
+                    Intent(Settings.ACTION_APP_NOTIFICATION_PROMOTION_SETTINGS)
+                        .putExtra(Settings.EXTRA_APP_PACKAGE, activity.packageName),
+                )
+                return
+            } catch (_: ActivityNotFoundException) {
+                // Fall back to the app's general notification settings page below.
+            }
+        }
+        openNotificationSettings()
+    }
+
+    override fun refreshVpnNotification() {
+        DoonaVpnService.refreshNotification(activity)
     }
 
     override fun openReleases() {

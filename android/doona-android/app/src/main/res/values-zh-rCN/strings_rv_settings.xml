@@ -9,6 +9,16 @@
     <string name="rv_settings_ipv6_off">关闭 IPv6</string>
     <string name="rv_settings_ipv6_off_sub">经 VPN 的应用只用 IPv4</string>
     <string name="rv_settings_notify_drop">断开连接时通知</string>
+    <string name="rv_settings_live_notify">实时通知</string>
+    <string name="rv_settings_live_notify_sub">状态栏胶囊与流体云</string>
+    <string name="rv_live_notify_denied">实时更新已关闭</string>
+    <string name="rv_settings_live_chip">胶囊显示</string>
+    <string name="rv_settings_live_chip_speed">实时网速</string>
+    <string name="rv_settings_live_chip_node">节点名称</string>
+    <string name="rv_settings_live_chip_mode">代理模式</string>
+    <string name="rv_settings_live_style">实时通知样式</string>
+    <string name="rv_settings_live_style_standard">标准</string>
+    <string name="rv_settings_live_style_progress">进度条</string>
     <string name="rv_settings_per_app">按应用</string>
     <plurals name="rv_settings_per_app_value">
         <item quantity="other">只代理 %1$d 个应用</item>

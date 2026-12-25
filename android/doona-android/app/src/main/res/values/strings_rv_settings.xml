@@ -10,6 +10,16 @@
     <string name="rv_settings_ipv6_off">Turn off IPv6</string>
     <string name="rv_settings_ipv6_off_sub">VPN apps use IPv4 only</string>
     <string name="rv_settings_notify_drop">Notify on disconnect</string>
+    <string name="rv_settings_live_notify">Live notification</string>
+    <string name="rv_settings_live_notify_sub">Status bar chip and Fluid Cloud</string>
+    <string name="rv_live_notify_denied">Live updates are off</string>
+    <string name="rv_settings_live_chip">Status chip</string>
+    <string name="rv_settings_live_chip_speed">Live speed</string>
+    <string name="rv_settings_live_chip_node">Node name</string>
+    <string name="rv_settings_live_chip_mode">Route mode</string>
+    <string name="rv_settings_live_style">Live style</string>
+    <string name="rv_settings_live_style_standard">Standard</string>
+    <string name="rv_settings_live_style_progress">Progress</string>
     <string name="rv_settings_per_app">Per-app</string>
     <plurals name="rv_settings_per_app_value">
         <item quantity="one">Proxies %1$d app</item>

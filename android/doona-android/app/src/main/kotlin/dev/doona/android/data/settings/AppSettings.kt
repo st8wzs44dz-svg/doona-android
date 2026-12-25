@@ -36,6 +36,26 @@ interface DropNoticeSettings {
     suspend fun setNotifyOnDrop(enabled: Boolean)
 }
 
+enum class LiveChipMode { Speed, Node, Mode }
+
+enum class LiveNotificationStyle { Standard, Progress }
+
+data class LiveNotificationConfig(
+    val enabled: Boolean = true,
+    val chipMode: LiveChipMode = LiveChipMode.Speed,
+    val style: LiveNotificationStyle = LiveNotificationStyle.Standard,
+)
+
+interface LiveNotificationSettings {
+    val liveNotification: Flow<LiveNotificationConfig>
+
+    suspend fun setLiveNotificationEnabled(enabled: Boolean)
+
+    suspend fun setLiveChipMode(mode: LiveChipMode)
+
+    suspend fun setLiveNotificationStyle(style: LiveNotificationStyle)
+}
+
 enum class ThemeMode { System, Light, Dark, Black }
 
 enum class ThemeAccent { System, Teal, Blue, Purple, Orange, Pink }
@@ -43,8 +63,21 @@ enum class ThemeAccent { System, Teal, Blue, Purple, Orange, Pink }
 data class ThemeAppearance(val mode: ThemeMode, val accent: ThemeAccent)
 
 /** App preferences only; the engine still owns the subscriptions and the platform owns app locales. */
-class AppSettings internal constructor(private val store: DataStore<Preferences>) : DropNoticeSettings, DebugCaptureStore, NodeListSettings {
+class AppSettings internal constructor(private val store: DataStore<Preferences>) :
+    DropNoticeSettings,
+    LiveNotificationSettings,
+    DebugCaptureStore,
+    NodeListSettings {
     override val notifyOnDrop = preference { it[NOTIFY_ON_DROP] ?: true }
+    override val liveNotification = preference { prefs ->
+        val chip = LiveChipMode.entries.firstOrNull { it.name == prefs[LIVE_CHIP_MODE] } ?: LiveChipMode.Speed
+        val style = LiveNotificationStyle.entries.firstOrNull { it.name == prefs[LIVE_NOTIFICATION_STYLE] } ?: LiveNotificationStyle.Standard
+        LiveNotificationConfig(
+            enabled = prefs[LIVE_NOTIFICATION_ENABLED] ?: true,
+            chipMode = chip,
+            style = style,
+        )
+    }
 
     /** Whether the one-time offer of 背景執行 after the first connection was answered; it is not made again. */
     val backgroundPromptDismissed = preference { it[BACKGROUND_PROMPT_DISMISSED] ?: false }
@@ -79,6 +112,12 @@ class AppSettings internal constructor(private val store: DataStore<Preferences>
     }
 
     override suspend fun setNotifyOnDrop(enabled: Boolean) = set(NOTIFY_ON_DROP, enabled)
+
+    override suspend fun setLiveNotificationEnabled(enabled: Boolean) = set(LIVE_NOTIFICATION_ENABLED, enabled)
+
+    override suspend fun setLiveChipMode(mode: LiveChipMode) = set(LIVE_CHIP_MODE, mode.name)
+
+    override suspend fun setLiveNotificationStyle(style: LiveNotificationStyle) = set(LIVE_NOTIFICATION_STYLE, style.name)
 
     suspend fun dismissBackgroundPrompt() = set(BACKGROUND_PROMPT_DISMISSED, true)
 
@@ -135,6 +174,9 @@ class AppSettings internal constructor(private val store: DataStore<Preferences>
         private const val DEFAULT_SUBSCRIPTION_INTERVAL = 86_400
         private val SUBSCRIPTION_INTERVAL = intPreferencesKey("subscription_interval")
         private val NOTIFY_ON_DROP = booleanPreferencesKey("notify_on_drop")
+        private val LIVE_NOTIFICATION_ENABLED = booleanPreferencesKey("live_notification_enabled")
+        private val LIVE_CHIP_MODE = stringPreferencesKey("live_chip_mode")
+        private val LIVE_NOTIFICATION_STYLE = stringPreferencesKey("live_notification_style")
         private val CLOSE_ON_SWITCH = booleanPreferencesKey("close_on_switch")
         private val THEME_MODE = stringPreferencesKey("theme_mode")
         private val ACCENT = stringPreferencesKey("accent")

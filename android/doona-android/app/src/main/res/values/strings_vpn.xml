@@ -2,7 +2,13 @@
 <!-- The VPN service's notification and quick settings tile. -->
 <resources>
     <string name="vpn_channel_name">VPN connection</string>
+    <string name="vpn_live_channel_name">VPN live status</string>
     <string name="vpn_drop_channel_name">VPN disconnection alerts</string>
+    <string name="vpn_live_chip_starting">Conn…</string>
+    <string name="vpn_live_chip_connected">VPN</string>
+    <string name="vpn_live_chip_stopping">Stop…</string>
+    <string name="vpn_live_chip_paused">Paused</string>
+    <string name="vpn_live_chip_failed">Failed</string>
     <string name="vpn_status_starting">Connecting…</string>
     <string name="vpn_status_running">Connected</string>
     <string name="vpn_outbound">%1$s / %2$s</string>

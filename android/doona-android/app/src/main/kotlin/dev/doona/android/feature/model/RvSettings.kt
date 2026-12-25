@@ -85,6 +85,19 @@ internal enum class RvGeoInterval(@StringRes val label: Int) {
     Unavailable(R.string.rv_geo_interval_unavailable),
 }
 
+/** What the Android 16+ Live Notification status-bar chip shows while connected. */
+internal enum class RvLiveChipMode(@StringRes val label: Int) {
+    Speed(R.string.rv_settings_live_chip_speed),
+    Node(R.string.rv_settings_live_chip_node),
+    Mode(R.string.rv_settings_live_chip_mode),
+}
+
+/** Which notification template Android 16+ Live Notification uses (for OEM Fluid Cloud compatibility). */
+internal enum class RvLiveNotificationStyle(@StringRes val label: Int) {
+    Standard(R.string.rv_settings_live_style_standard),
+    Progress(R.string.rv_settings_live_style_progress),
+}
+
 /**
  * What the settings page shows. The appearance is the theme page's state, so the 主題 row reads what the page sets;
  * [perApp] is what 依 App saved; [dns] the preset the core's DNS servers are, null for servers no preset names
@@ -110,4 +123,9 @@ internal data class RvSettingsState(
     /** 更新間隔 for new subscriptions, in seconds (0: never by itself). */
     val subscriptionInterval: Int = 86_400,
     val notificationsBlocked: Boolean = false,
+    val liveNotificationSupported: Boolean = false,
+    val liveNotificationBlocked: Boolean = false,
+    val liveNotificationEnabled: Boolean = true,
+    val liveChipMode: RvLiveChipMode = RvLiveChipMode.Speed,
+    val liveNotificationStyle: RvLiveNotificationStyle = RvLiveNotificationStyle.Standard,
 )

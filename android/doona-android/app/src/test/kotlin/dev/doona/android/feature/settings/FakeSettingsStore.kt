@@ -2,6 +2,8 @@ package dev.doona.android.feature.settings
 
 import dev.doona.android.feature.model.RvAppearance
 import dev.doona.android.feature.model.RvDisguise
+import dev.doona.android.feature.model.RvLiveChipMode
+import dev.doona.android.feature.model.RvLiveNotificationStyle
 import dev.doona.android.feature.model.RvThemeMode
 import kotlinx.coroutines.flow.MutableStateFlow
 
@@ -49,6 +51,27 @@ internal class FakeSettingsStore(
 
     override fun setNotifyOnDrop(enabled: Boolean, saved: (Boolean) -> Unit) {
         notifyOnDrop.value = enabled
+        saved(true)
+    }
+
+    override val liveNotificationEnabled = MutableStateFlow(true)
+
+    override fun setLiveNotificationEnabled(enabled: Boolean, saved: (Boolean) -> Unit) {
+        liveNotificationEnabled.value = enabled
+        saved(true)
+    }
+
+    override val liveChipMode = MutableStateFlow(RvLiveChipMode.Speed)
+
+    override fun setLiveChipMode(mode: RvLiveChipMode, saved: (Boolean) -> Unit) {
+        liveChipMode.value = mode
+        saved(true)
+    }
+
+    override val liveNotificationStyle = MutableStateFlow(RvLiveNotificationStyle.Standard)
+
+    override fun setLiveNotificationStyle(style: RvLiveNotificationStyle, saved: (Boolean) -> Unit) {
+        liveNotificationStyle.value = style
         saved(true)
     }
 

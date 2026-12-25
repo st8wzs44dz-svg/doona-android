@@ -179,5 +179,7 @@ Use the [support guide](.github/SUPPORT.md) for bug reports and [CONTRIBUTING.md
 doona-android is licensed under AGPL-3.0-only; see [LICENSE](LICENSE).
 If you distribute modified source, keep it under the AGPL and prominently state that you modified it, with a relevant date. If you distribute a binary such as an APK, provide the corresponding source in one of the ways the license allows, including distributing it with the binary. If users interact with a modified version remotely over a network, that version must prominently offer them free network access to its corresponding source.
 
+> **Fork notice (2026-12-25):** This fork (`st8wzs44dz-svg/doona-android`) modifies upstream `Zakkaus/doona-android` to add Android 16+ Live Notification (Promoted Ongoing / Live Updates / Fluid Cloud) support and CI APK artifact uploads for non-tag builds.
+
 honk remains GPL-3.0-only and is combined with doona-android under [GPL-3.0 section 13](https://www.gnu.org/licenses/gpl-3.0.html#section13).
 The hev-socks5-tunnel submodule keeps its own MIT license.

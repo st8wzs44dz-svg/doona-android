@@ -60,8 +60,23 @@ internal fun SettingsPage(viewModel: SettingsViewModel, system: SettingsSystem, 
     // Asked of the system off the main thread (a binder call), when the page resumes, first time and each return: the user may
     // have changed it in the system settings meanwhile. Until it answers the row shows allowed, so no frame waits for it.
     var notificationsBlocked by remember(system) { mutableStateOf(false) }
+    val liveSupported = remember(system) { system.liveNotificationSupported() }
+    var liveNotificationBlocked by remember(system) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    val refreshNotifications = { scope.launch { notificationsBlocked = !withContext(Dispatchers.Default) { system.notificationsAllowed() } } }
+    val refreshNotifications: () -> Unit = {
+        scope.launch {
+            val wasBlocked = notificationsBlocked
+            val wasLiveBlocked = liveNotificationBlocked
+            val (blocked, liveBlocked) = withContext(Dispatchers.Default) {
+                !system.notificationsAllowed() to (liveSupported && !system.liveNotificationsAllowed())
+            }
+            notificationsBlocked = blocked
+            liveNotificationBlocked = liveBlocked
+            if ((wasBlocked && !blocked) || (wasLiveBlocked && !liveBlocked)) {
+                system.refreshVpnNotification()
+            }
+        }
+    }
     LifecycleEventEffect(Lifecycle.Event.ON_START) { viewModel.onResume() }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { refreshNotifications() }
     val routes = remember(viewModel, system, nav, version) {
@@ -84,6 +99,7 @@ internal fun SettingsPage(viewModel: SettingsViewModel, system: SettingsSystem, 
             lab = nav.lab,
             diagnostics = nav.diagnostics,
             notifySettings = system::openNotificationSettings,
+            liveNotifySettings = system::openLiveNotificationSettings,
             background = nav.background,
             geoData = nav.geoData,
             disguise = nav.disguise,
@@ -91,6 +107,12 @@ internal fun SettingsPage(viewModel: SettingsViewModel, system: SettingsSystem, 
     }
     val failedNotification = viewModel.failedNotification.collectAsStateWithLifecycle().value
     RvRejectHaptic(failedNotification)
+    val failedLiveNotification = viewModel.failedLiveNotification.collectAsStateWithLifecycle().value
+    RvRejectHaptic(failedLiveNotification)
+    val failedLiveChipMode = viewModel.failedLiveChipMode.collectAsStateWithLifecycle().value
+    RvRejectHaptic(failedLiveChipMode)
+    val failedLiveStyle = viewModel.failedLiveStyle.collectAsStateWithLifecycle().value
+    RvRejectHaptic(failedLiveStyle)
     val failedReminders = viewModel.failedReminders.collectAsStateWithLifecycle().value
     RvRejectHaptic(failedReminders)
     val failedClose = viewModel.failedCloseOnSwitch.collectAsStateWithLifecycle().value
@@ -105,7 +127,11 @@ internal fun SettingsPage(viewModel: SettingsViewModel, system: SettingsSystem, 
     val drawn = state.settings
     // The page's switches send the state they were drawn from, so the ViewModel writes only the field turned.
     RvSettingsScreen(
-        drawn?.copy(notificationsBlocked = notificationsBlocked),
+        drawn?.copy(
+            notificationsBlocked = notificationsBlocked,
+            liveNotificationSupported = liveSupported,
+            liveNotificationBlocked = liveNotificationBlocked,
+        ),
         // A shell that could not read its version shows a dash, as every row with no value does.
         version.ifBlank { RV_NO_VALUE },
         { change -> drawn?.let { viewModel.onChange(it, change) } },
@@ -119,6 +145,9 @@ internal fun SettingsPage(viewModel: SettingsViewModel, system: SettingsSystem, 
         update = state.update,
         logLevel = state.logLevel,
         saveFailure = failedNotification?.let { changeBanner(saveFailed, ErrorCode.WriteFailed) { viewModel.setNotification(it) } }
+            ?: failedLiveNotification?.let { changeBanner(saveFailed, ErrorCode.WriteFailed) { viewModel.setLiveNotification(it) } }
+            ?: failedLiveChipMode?.let { changeBanner(saveFailed, ErrorCode.WriteFailed) { viewModel.setLiveChipMode(it) } }
+            ?: failedLiveStyle?.let { changeBanner(saveFailed, ErrorCode.WriteFailed) { viewModel.setLiveNotificationStyle(it) } }
             ?: failedReminders?.let { changeBanner(saveFailed, ErrorCode.WriteFailed) { viewModel.setReminders(it) } }
             ?: failedClose?.let { changeBanner(saveFailed, ErrorCode.WriteFailed) { viewModel.setCloseOnSwitch(it) } }
             ?: failedIpv6?.let { changeBanner(saveFailed, ErrorCode.WriteFailed) { viewModel.setIpv6Off(it) } },

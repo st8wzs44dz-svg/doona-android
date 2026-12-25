@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -39,15 +41,20 @@ import dev.doona.android.designsystem.rv.RvInfoSheet
 import dev.doona.android.designsystem.rv.RvItems
 import dev.doona.android.designsystem.rv.RvNotice
 import dev.doona.android.designsystem.rv.RvPageEnd
+import dev.doona.android.designsystem.rv.RvRadioRow
 import dev.doona.android.designsystem.rv.RvScrollPage
 import dev.doona.android.designsystem.rv.RvSettingsAlpha
 import dev.doona.android.designsystem.rv.RvSettingsCard
 import dev.doona.android.designsystem.rv.RvSettingsColumn
 import dev.doona.android.designsystem.rv.RvSettingsNavRow
+import dev.doona.android.designsystem.rv.RvSettingsRadioCard
 import dev.doona.android.designsystem.rv.RvSettingsRow
 import dev.doona.android.designsystem.rv.RvSettingsSection
 import dev.doona.android.designsystem.rv.RvSettingsSize
 import dev.doona.android.designsystem.rv.RvSettingsSpace
+import dev.doona.android.designsystem.rv.RvSheet
+import dev.doona.android.designsystem.rv.RvSheetBody
+import dev.doona.android.designsystem.rv.RvSheetHead
 import dev.doona.android.designsystem.rv.RvSkeletonFade
 import dev.doona.android.designsystem.rv.RvSpace
 import dev.doona.android.designsystem.rv.RvSwitchRow
@@ -60,6 +67,8 @@ import dev.doona.android.designsystem.rv.rvOnBlack
 import dev.doona.android.feature.model.RvAppPolicy
 import dev.doona.android.feature.model.RvDnsUpstream
 import dev.doona.android.feature.model.RvGeoData
+import dev.doona.android.feature.model.RvLiveChipMode
+import dev.doona.android.feature.model.RvLiveNotificationStyle
 import dev.doona.android.feature.model.RvPerApp
 import dev.doona.android.feature.model.RvSettingsState
 import dev.doona.android.icons.R as IconsR
@@ -95,6 +104,8 @@ internal fun RvSettingsScreen(
 ) {
     val insets = LocalFrameInsets.current ?: WindowInsets.systemBars
     val scroll = rememberScrollState()
+    var chipSheetOpen by remember { mutableStateOf(false) }
+    var styleSheetOpen by remember { mutableStateOf(false) }
     RvScrollPage(
         stringResource(R.string.hub_settings),
         insets,
@@ -117,7 +128,14 @@ internal fun RvSettingsScreen(
         RvSkeletonFade(state == null, {}) {
             if (state != null) {
                 RvSettingsColumn {
-                    ConnectionGroup(state, onChange, routes, perAppLoaded)
+                    ConnectionGroup(
+                        state = state,
+                        onChange = onChange,
+                        routes = routes,
+                        perAppLoaded = perAppLoaded,
+                        onOpenLiveChip = { chipSheetOpen = true },
+                        onOpenLiveStyle = { styleSheetOpen = true },
+                    )
                     SubscriptionGroup(state, onChange, routes)
                     AppearanceGroup(state, onOpenTheme, routes)
                     AdvancedGroup(state, routes, configRev, dnsLoaded, logLevel)
@@ -128,7 +146,39 @@ internal fun RvSettingsScreen(
         }
     }
     val manual = stringResource(R.string.rv_settings_quick_tile_manual)
-    if (state != null) RvInfoSheet(state.tileSheet, stringResource(R.string.rv_settings_quick_tile), manual, stringResource(R.string.rv_done)) { onChange(state.copy(tileSheet = false)) }
+    if (state != null) {
+        RvInfoSheet(state.tileSheet, stringResource(R.string.rv_settings_quick_tile), manual, stringResource(R.string.rv_done)) { onChange(state.copy(tileSheet = false)) }
+        RvSheet(chipSheetOpen, { chipSheetOpen = false }, RvSheetHead(stringResource(R.string.rv_settings_live_chip))) {
+            RvSheetBody(
+                null,
+                block = {
+                    RvSettingsRadioCard {
+                        RvLiveChipMode.entries.forEach { mode ->
+                            RvRadioRow(null, stringResource(mode.label), mode == state.liveChipMode) {
+                                onChange(state.copy(liveChipMode = mode))
+                                chipSheetOpen = false
+                            }
+                        }
+                    }
+                },
+            )
+        }
+        RvSheet(styleSheetOpen, { styleSheetOpen = false }, RvSheetHead(stringResource(R.string.rv_settings_live_style))) {
+            RvSheetBody(
+                null,
+                block = {
+                    RvSettingsRadioCard {
+                        RvLiveNotificationStyle.entries.forEach { style ->
+                            RvRadioRow(null, stringResource(style.label), style == state.liveNotificationStyle) {
+                                onChange(state.copy(liveNotificationStyle = style))
+                                styleSheetOpen = false
+                            }
+                        }
+                    }
+                },
+            )
+        }
+    }
 }
 
 /**
@@ -221,6 +271,7 @@ internal class RvSettingsRoutes(
     val lab: () -> Unit,
     val diagnostics: () -> Unit,
     val notifySettings: () -> Unit = {},
+    val liveNotifySettings: () -> Unit = {},
     val background: () -> Unit = {},
     val geoData: () -> Unit = {},
     val disguise: () -> Unit = {},
@@ -234,7 +285,14 @@ internal class RvSettingsRoutes(
  * stays outside the tunnel (D25), so there is no switch for it; the footnote says so.
  */
 @Composable
-private fun ConnectionGroup(state: RvSettingsState, onChange: (RvSettingsState) -> Unit, routes: RvSettingsRoutes, perAppLoaded: Boolean) {
+private fun ConnectionGroup(
+    state: RvSettingsState,
+    onChange: (RvSettingsState) -> Unit,
+    routes: RvSettingsRoutes,
+    perAppLoaded: Boolean,
+    onOpenLiveChip: () -> Unit,
+    onOpenLiveStyle: () -> Unit,
+) {
     RvSettingsSection(stringResource(R.string.rv_settings_group_connection))
     RvSettingsCard {
         RvSettingsNavRow(
@@ -272,8 +330,56 @@ private fun ConnectionGroup(state: RvSettingsState, onChange: (RvSettingsState) 
         } else {
             RvSwitchRow(R.drawable.rv_settings_ic_notifications, stringResource(R.string.rv_settings_notify_drop), state.notifyOnDrop, onChange = { onChange(state.copy(notifyOnDrop = it)) })
         }
+        if (state.liveNotificationSupported) {
+            LiveNotificationRows(state, onChange, routes, onOpenLiveChip, onOpenLiveStyle)
+        }
     }
     RvFootnote(stringResource(R.string.rv_settings_connection_footer))
+}
+
+@Composable
+private fun LiveNotificationRows(
+    state: RvSettingsState,
+    onChange: (RvSettingsState) -> Unit,
+    routes: RvSettingsRoutes,
+    onOpenLiveChip: () -> Unit,
+    onOpenLiveStyle: () -> Unit,
+) {
+    val liveTitle = stringResource(R.string.rv_settings_live_notify)
+    when {
+        state.notificationsBlocked -> NotificationsBlockedRow(liveTitle, routes.notifySettings)
+
+        state.liveNotificationBlocked -> RvSettingsNavRow(
+            liveTitle,
+            R.drawable.rv_settings_ic_notifications,
+            routes.liveNotifySettings,
+            subtitle = stringResource(R.string.rv_live_notify_denied),
+        )
+
+        else -> {
+            RvSwitchRow(
+                R.drawable.rv_settings_ic_notifications,
+                liveTitle,
+                state.liveNotificationEnabled,
+                subtitle = stringResource(R.string.rv_settings_live_notify_sub),
+                onChange = { onChange(state.copy(liveNotificationEnabled = it)) },
+            )
+            if (state.liveNotificationEnabled) {
+                RvSettingsNavRow(
+                    stringResource(R.string.rv_settings_live_chip),
+                    R.drawable.rv_sym_info,
+                    onOpenLiveChip,
+                    stringResource(state.liveChipMode.label),
+                )
+                RvSettingsNavRow(
+                    stringResource(R.string.rv_settings_live_style),
+                    R.drawable.rv_sym_rule,
+                    onOpenLiveStyle,
+                    stringResource(state.liveNotificationStyle.label),
+                )
+            }
+        }
+    }
 }
 
 /**
