@@ -118,7 +118,7 @@ internal class DoonaVpnService :
 
     override fun onCreate() {
         super.onCreate()
-        notifications = VpnNotifications(this)
+        notifications = VpnNotifications(this, initiallyLive = false)
         notifications.createChannel()
         val liveSettings = AppSettings.get(this).liveNotification
         session = ServiceSession(engine.controller)
@@ -179,8 +179,9 @@ internal class DoonaVpnService :
 
     // The notification permission came after the foreground start, so the notification was dropped: post it again.
     private fun handleRefresh() {
-        if (foreground && (!notifications.posted() || notifications.needsChannelRefresh(liveConfig))) {
-            goForeground(engine.controller.currentRequest)
+        val request = engine.controller.currentRequest
+        if (foreground && request != 0L && (!notifications.posted() || notifications.needsChannelRefresh(liveConfig))) {
+            goForeground(request)
         }
     }
 
@@ -225,6 +226,7 @@ internal class DoonaVpnService :
             engine.controller.stop(VpnStopCause.Notification, request)
         } else {
             VpnLog.warn(STALE_NOTIFICATION_STOP)
+            if (!session.open && !foreground && engine.status.value.ended) notifications.cancel()
         }
     }
 
@@ -276,8 +278,17 @@ internal class DoonaVpnService :
         return null
     }
 
+    private fun detachOngoingNotification() {
+        val wasForeground = foreground
+        foreground = false
+        if (wasForeground) stopForeground(STOP_FOREGROUND_REMOVE)
+        // Also posted when startForeground was refused, in which case stopForeground leaves it.
+        notifications.cancel()
+    }
+
     override fun cancelRestart() {
         openingId = 0
+        detachOngoingNotification()
         notifications.markSession(open = false)
         stopPendingStart()
     }
@@ -296,10 +307,7 @@ internal class DoonaVpnService :
         letGo()
         // The policy itself stays: it tells why the VPN stopped.
         engine.sessionLockdown.value = false
-        foreground = false
-        stopForeground(STOP_FOREGROUND_REMOVE)
-        // Also posted when startForeground was refused, in which case stopForeground leaves it.
-        notifications.cancel()
+        detachOngoingNotification()
         notifications.markSession(open = false)
         val owner = openingId
         scope.launch {
@@ -335,6 +343,7 @@ internal class DoonaVpnService :
         contentResolver.unregisterContentObserver(lockdownObserver)
         unregisterReceiver(packages)
         scope.cancel()
+        detachOngoingNotification()
         if (session.open) notifications.cancelDrop()
         letGo()
         // Only the session this instance took: a start requested after this instance stopped itself is not its own.

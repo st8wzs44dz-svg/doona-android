@@ -86,6 +86,7 @@ internal interface EngineNotices {
 /** The VPN notification: status, outbound and live rates while a session lasts, and the reason when one fails. */
 internal class VpnNotifications(
     private val base: Context,
+    private val initiallyLive: Boolean = true,
     private val canPostPromoted: (() -> Boolean)? = null,
 ) : EngineNotices {
     private var context = LanguageSettings.localized(base)
@@ -111,6 +112,8 @@ internal class VpnNotifications(
 
     @Volatile
     private var lastDiagKey: DiagKey? = null
+
+    private val postLock = Any()
 
     @Volatile
     private var lastPostedChannel: String? = null
@@ -228,12 +231,14 @@ internal class VpnNotifications(
     ): Notification {
         val promoted = useLive(config)
         val channel = if (promoted) CHANNEL_LIVE else CHANNEL
-        val stop = PendingIntent.getService(context, 0, DoonaVpnService.stopIntent(context, request), PendingIntent.FLAG_IMMUTABLE)
         val noteBuilder = builder(channel)
             .setContentTitle(text.title)
             .setContentText(text.body)
             .setOngoing(true)
-            .addAction(Notification.Action.Builder(null, text.disconnect, stop).setAuthenticationRequired(true).build())
+        if (request != 0L) {
+            val stop = PendingIntent.getService(context, 0, DoonaVpnService.stopIntent(context, request), PendingIntent.FLAG_IMMUTABLE)
+            noteBuilder.addAction(Notification.Action.Builder(null, text.disconnect, stop).setAuthenticationRequired(true).build())
+        }
         if (promoted) applyLivePromotion(noteBuilder, text, config, whenMs)
         return noteBuilder.build()
     }
@@ -373,19 +378,23 @@ internal class VpnNotifications(
 
     /** False once [cancel] ran and until [resume]: a late update of an ended session must not bring the notification back. */
     @Volatile
-    private var live = true
+    private var live = initiallyLive
 
     fun cancel() {
-        live = false
-        lastPostedChannel = null
-        lastDiagKey = null
-        manager.cancel(ID)
+        synchronized(postLock) {
+            live = false
+            lastPostedChannel = null
+            lastDiagKey = null
+            manager.cancel(ID)
+        }
     }
 
     /** A foreground start is posting the ongoing notification again, so updates may follow. */
     fun resume(channel: String? = null) {
-        live = true
-        if (channel != null) lastPostedChannel = channel
+        synchronized(postLock) {
+            live = true
+            if (channel != null) lastPostedChannel = channel
+        }
     }
 
     /** Whether the ongoing notification is showing; it is not when Android dropped the foreground one for want of the permission. */
@@ -419,19 +428,25 @@ internal class VpnNotifications(
             val status = if (current.recovering) Status.Starting else current.status
             UpdatePayload(current.request, status, status.vpnTrafficPaused, text(status, latest, node, config.chipMode), config)
         }.distinctUntilChanged().collect { (request, status, paused, text, config) ->
-            // A queued update must still belong to this session and describe its route coverage.
-            val current = session.value
-            if (text != null && current.request == request && (current.recovering || !current.status.ended) && (!paused || current.status.vpnTrafficPaused) && live) {
-                val notification = ongoing(text, request, config, sessionStartedAt(request, status))
-                val channel = notification.channelId
-                if (lastPostedChannel != null && lastPostedChannel != channel && onChannelChanged != null) {
-                    onChannelChanged(notification)
-                } else {
-                    manager.notify(ID, notification)
+            if (text == null || (status == Status.Stopping && request == 0L)) return@collect
+            var postedNotification: Notification? = null
+            synchronized(postLock) {
+                // A queued update must still belong to this session and describe its route coverage.
+                val current = session.value
+                val stillValid = live && current.request == request && (current.recovering || !current.status.ended) && (!paused || current.status.vpnTrafficPaused)
+                if (stillValid) {
+                    val notification = ongoing(text, request, config, sessionStartedAt(request, status))
+                    val channel = notification.channelId
+                    if (lastPostedChannel != null && lastPostedChannel != channel && onChannelChanged != null) {
+                        onChannelChanged(notification)
+                    } else {
+                        manager.notify(ID, notification)
+                    }
+                    lastPostedChannel = channel
+                    postedNotification = notification
                 }
-                lastPostedChannel = channel
-                logPromotionState(request, config, notification)
             }
+            postedNotification?.let { logPromotionState(request, config, it) }
         }
     }
 

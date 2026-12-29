@@ -14,6 +14,11 @@ import dev.doona.android.engine.Status
 import dev.doona.android.engine.Traffic
 import dev.doona.android.feature.activity.MainOutbound
 import dev.doona.android.feature.model.RvRouteMode
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -165,5 +170,45 @@ class VpnLiveNotificationTest {
         val first = liveNotifications.ongoing(running, request = 9, config = config)
         val second = liveNotifications.ongoing(running, request = 9, config = config)
         assertEquals(first.`when`, second.`when`)
+    }
+
+    @Test
+    @Config(sdk = [36], qualifiers = "zh-rCN")
+    fun ongoingWithZeroRequestOmitsDisconnectAction() {
+        val liveNotifications = VpnNotifications(context) { true }
+        liveNotifications.createChannel()
+        val config = LiveNotificationConfig(enabled = true)
+        val withoutRequest = liveNotifications.ongoing(Status.Stopping, request = 0L, config = config)
+        assertTrue(withoutRequest.actions.isNullOrEmpty())
+
+        val withRequest = liveNotifications.ongoing(Status.Stopping, request = 1L, config = config)
+        assertEquals(1, withRequest.actions?.size)
+    }
+
+    @Test
+    @Config(sdk = [36], qualifiers = "zh-rCN")
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun keepCurrentSkipsTerminatingStoppingUpdateWithZeroRequest() = runTest {
+        val liveNotifications = VpnNotifications(context) { true }
+        liveNotifications.createChannel()
+        val session = MutableStateFlow(Session(1, Status.Running(sinceEpochMs = 10_000L), request = 1L))
+        val config = LiveNotificationConfig(enabled = true)
+        backgroundScope.launch { liveNotifications.keepCurrent(session, flowOf(null), flowOf(null), flowOf(config)) }
+        testScheduler.runCurrent()
+
+        val initial = manager.activeNotifications.single { it.id == VpnNotifications.ID }.notification
+        assertEquals(VpnNotifications.CHANNEL_LIVE, initial.channelId)
+        assertEquals(1, initial.actions?.size)
+
+        liveNotifications.cancel()
+        session.value = Session(2, Status.Stopping, request = 0L)
+        testScheduler.runCurrent()
+        assertTrue(manager.activeNotifications.none { it.id == VpnNotifications.ID })
+
+        // Even if resumed without a real active request, a request=0 Stopping emission must not post "断开中".
+        liveNotifications.resume()
+        session.value = Session(3, Status.Stopping, request = 0L)
+        testScheduler.runCurrent()
+        assertTrue(manager.activeNotifications.none { it.id == VpnNotifications.ID })
     }
 }
